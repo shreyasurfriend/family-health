@@ -91,6 +91,9 @@ Backups from the first version of this page, and files in the Streamlit app's fo
 
 ## Changing the app (developer notes)
 
+Start with `CLAUDE.md` (architecture, commands, rules), `PROGRESS.md` (status and open items) and `LESSONS.md`.
+Tools: `tools/import-dryrun.mjs` (check an import file), `tools/fake-github.mjs` (local fake GitHub for sync tests).
+
 - Edit `src/app.html`, then rebuild with Node: `node build.mjs`. This writes `index.html` with
   pdf.js 4.10.38 (Mozilla, Apache-2.0, `vendor/pdfjs-4.10.38/`) embedded so the file works offline.
 - Data is kept in the browser's `localStorage` under `familyHealth.v2` (data from the first version is moved over automatically).

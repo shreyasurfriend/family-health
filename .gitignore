@@ -1,5 +1,6 @@
 legacy-streamlit/
-.claude/
+.claude/*
+!.claude/skills/
 *.db
 .venv/
 __pycache__/
