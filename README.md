@@ -1,6 +1,6 @@
 # Family Health Records
 
-*As of 28 Nov 2026: lab reports can be read from photos and scanned PDFs as well as lab PDFs.*
+*As of 28 Nov 2026: lab reports can be read from photos and scanned PDFs; a Documents tab keeps report pages, prescriptions and exercise plans.*
 
 **Open the app:** https://shreyasurfriend.github.io/family-health/ (the page holds no data; records stay on each device and in your private sync repo).
 
@@ -48,6 +48,7 @@ How it behaves:
 | Trends | Chart of any test over time with the green normal band; whole-family comparison; blood pressure chart; every test with 2+ readings at a glance; health timeline (visits, surgeries, vaccines, lab days, medicines) |
 | History | Search and filter everything (labs, scans, surgeries, visits, medicines, vaccines); CSV export; doctor summary to print, save as PDF or download as Markdown |
 | Medicines / Vaccines / Visits | Lists with refill, next-dose and follow-up dates that feed the reminders |
+| Documents | Scan/X-ray reports, prescriptions, exercise plans, discharge summaries kept as pages (photos/PDFs), with their text for search |
 | Add / Report | Add records by hand, log vitals (BP, pulse, weight, sugar), or read a lab report (PDF, photo or scan) into an editable table before saving |
 
 **Status rule for lab values:** inside the normal range = Normal; up to 10% outside = Borderline; further = High/Low;
@@ -66,11 +67,25 @@ over 2x the upper limit or under half the lower = Critical.
   above the high limit, are highlighted; the app never changes a number by itself.
 - In tests with 12 MP-like photos, all test values were read correctly; most misses were decimal points in ranges.
 
+## Documents
+
+For papers that aren't lab tables (X-ray or scan reports, prescriptions, exercise plans, discharge summaries):
+**Documents → Add document** (or *Add / Report → Keep a document*), pick one or more photos/PDFs; several photos make one
+document. The text is read in the browser and fills in the date, title, type and doctor where it can (check them), and is saved
+so **History search** finds the document by its words. A photo tried as a lab report that has no results offers *Save as a document instead*.
+
+- Pages are kept in the browser's file storage (IndexedDB), photos shrunk to 2400 px (~150–700 KB each); PDFs up to 15 MB.
+- With sync on, each page is also uploaded **encrypted with the family passphrase** to the private repo, in
+  `family-health-files/` next to the data file, and downloaded on other devices when first shown. Without sync, pages stay on that device.
+- **Backup (.json) contains the document details and text, not the pages.** The pages' copy is the sync repo.
+- Deleting a document removes it everywhere, but its encrypted pages stay in the repo (and its history). They are unreadable without the passphrase.
+
 Recommendations are general screening reminders to discuss with a doctor, not medical advice.
 
 ## Backup format
 
-JSON with lists `members`, `records`, `tasks`, `medicines`, `vaccines`, `visits`, linked by `member_name`.
+JSON with lists `members`, `records`, `tasks`, `medicines`, `vaccines`, `visits`, `documents`, linked by `member_name`.
+`documents` use `doc_date`, `title`, `kind`, `doctor`, `notes` and `files` (ids of the pages; the pages themselves are not in the backup).
 `records` use `test_date`, `category`, `biomarker`, `value`, `unit`, `ref_low`, `ref_high`, `status`, `notes`.
 Backups from the first version of this page, and files in the Streamlit app's format, import as well.
 
@@ -79,7 +94,8 @@ Backups from the first version of this page, and files in the Streamlit app's fo
 - Edit `src/app.html`, then rebuild with Node: `node build.mjs`. This writes `index.html` with
   pdf.js 4.10.38 (Mozilla, Apache-2.0, `vendor/pdfjs-4.10.38/`) embedded so the file works offline.
 - Data is kept in the browser's `localStorage` under `familyHealth.v2` (data from the first version is moved over automatically).
-  Sync settings are under `familyHealth.sync`. For sync every row has `_t` (last change, ms) and `deleted` maps
+  Sync settings are under `familyHealth.sync`; document pages in IndexedDB `familyHealthFiles` (`{blob, uploaded}` per page id).
+  Page files in the repo are `FHF1` + salt(16) + iv(12) + AES-GCM ciphertext, key from the passphrase as for the data file. For sync every row has `_t` (last change, ms) and `deleted` maps
   removed ids to when; `save()` sets these by comparing with the last snapshot.
 - Photo reading: tesseract.js 7.0.0 + tesseract.js-core 7.0.0 (Apache-2.0) and English LSTM data
   (`4.0.0_best_int`) in `vendor/tesseract-7.0.0/`. These are **not** embedded in `index.html`; they are served next to it

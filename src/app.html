@@ -71,6 +71,12 @@ td input,td select{padding:4px 6px;min-width:70px}
 .list label.grow{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
 .list label.grow input{margin-top:4px}
 tr.suspect td{background:var(--warn-soft)}
+.docgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.doccard{cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.thumbs{display:flex;gap:6px;overflow:hidden;min-height:20px}
+.thumbs img{height:96px;max-width:120px;object-fit:cover;border:1px solid var(--line);border-radius:6px;background:var(--chip)}
+.pdfthumb{display:inline-flex;align-items:center;justify-content:center;height:96px;min-width:72px;border:1px solid var(--line);border-radius:6px;background:var(--chip);font-weight:600}
+img.docpage{display:block;width:100%;height:auto;margin:0 0 10px;border:1px solid var(--line);border-radius:8px}
 .banner{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:14px}
 .flash{background:var(--accent-soft);color:var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px}
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px}
@@ -140,7 +146,8 @@ const URGENCIES = ["Immediate","Recommended","Routine"];
 const ALERT_ORDER = {Critical:0, High:1, Low:2, Borderline:3};
 const STATUS_COLOR = {Normal:"#2e9e6b", Borderline:"#d39b1f", High:"#d9534f", Low:"#3b7dd8", Critical:"#9b1c1c"};
 const SERIES_COLORS = ["#2f6fb3","#d9822b","#7a5cc2","#2e9e6b","#c2408a","#5b8c1a","#8a6d3b"];
-const TABLES = ["members","records","tasks","medicines","vaccines","visits"];
+const TABLES = ["members","records","tasks","medicines","vaccines","visits","documents"];
+const DOC_KINDS = ["Scan / X-ray report","Lab report","Prescription","Exercise / diet plan","Discharge summary","Certificate","Bill / insurance","Other"];
 
 // ---------- small helpers ----------
 const $ = s => document.querySelector(s);
@@ -331,6 +338,10 @@ const SCHEMA = {
     {k:"prescription", l:"Prescription / advice", t:"textarea"}, {k:"follow_up", l:"Follow-up date", t:"date"},
     {k:"cost", l:"Cost (₹)", t:"number"}, {k:"notes", l:"Notes", t:"textarea"}],
     cols:["member_name","visit_date","doctor","reason","diagnosis","follow_up"]},
+  documents: {one:"document", title:"Documents", fields:[
+    MEMBER_F, {k:"doc_date", l:"Date on the document", t:"date", req:1}, {k:"title", l:"Title", req:1, wide:1},
+    {k:"kind", l:"Type", t:"select", opts:DOC_KINDS}, {k:"doctor", l:"Doctor / lab"},
+    {k:"notes", l:"Text / summary (searchable)", t:"textarea"}]},
 };
 const DEDUP_KEY = {
   members: r => lower(r.name),
@@ -339,6 +350,7 @@ const DEDUP_KEY = {
   medicines: r => [r.member_name, lower(r.name), r.start_date || ""].join("|"),
   vaccines: r => [r.member_name, lower(r.name), r.dose || "", r.date_given || ""].join("|"),
   visits: r => [r.member_name, r.visit_date, lower(r.doctor), lower(r.reason)].join("|"),
+  documents: r => [r.member_name, r.doc_date, lower(r.title)].join("|"),
 };
 
 function normalize(kind, src) {
@@ -349,11 +361,16 @@ function normalize(kind, src) {
   }
   if (kind === "records" && !out.status) out.status = computeStatus(out.value, out.ref_low, out.ref_high);
   if (kind === "tasks") { out.status = out.status || "Pending"; out.urgency = out.urgency || "Routine"; }
+  if (kind === "documents") {          // page files (kept in IndexedDB / the sync repo), listed on the row
+    out.kind = out.kind || "Other";
+    out.files = (Array.isArray(src.files) ? src.files : []).filter(f => f && typeof f.id === "string" && /^[a-z0-9]+$/.test(f.id))
+      .map(f => ({id: f.id, name: String(f.name || ""), type: f.type === "application/pdf" ? "application/pdf" : "image/jpeg", size: num(f.size) || 0}));
+  }
   return out;
 }
 
 // ---------- storage ----------
-const blank = () => ({version: 2, meta: {}, members: [], records: [], tasks: [], medicines: [], vaccines: [], visits: []});
+const blank = () => ({version: 2, meta: {}, members: [], records: [], tasks: [], medicines: [], vaccines: [], visits: [], documents: []});
 let storageOk = true;
 function load() {
   try {
@@ -695,7 +712,7 @@ function timelineChart(name) {
 // Views
 // ===================================================================
 const TABS = [["family","Family"],["advice","Health & Advice"],["trends","Trends"],["history","History"],
-              ["medicines","Medicines"],["vaccines","Vaccines"],["visits","Visits"],["add","Add / Report"]];
+              ["medicines","Medicines"],["vaccines","Vaccines"],["visits","Visits"],["documents","Documents"],["add","Add / Report"]];
 
 function render() {
   try { sessionStorage.setItem("fh.ui2", JSON.stringify(state)); } catch (e) {}
@@ -705,11 +722,12 @@ function render() {
   f.value = state.filter;
   $("#tabs").innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" class="${state.tab === k ? "on" : ""}">${l}</button>`).join("");
   const views = {family: viewFamily, advice: viewAdvice, trends: viewTrends, history: viewHistory,
-                 medicines: () => tableView("medicines"), vaccines: () => tableView("vaccines"), visits: () => tableView("visits"), add: viewAdd};
+                 medicines: () => tableView("medicines"), vaccines: () => tableView("vaccines"), visits: () => tableView("visits"), documents: viewDocuments, add: viewAdd};
   const body = db.members.length ? views[state.tab]() : viewWelcome();
   $("#view").innerHTML = (flash ? `<div class="flash">${esc(flash)}</div>` : "") + banner() + body;
   flash = "";
   if (state.tab === "history" && db.members.length) renderHistoryTable();
+  if (state.tab === "documents") hydratePages($("#view"));
 }
 function banner() {
   if (!storageOk) return `<div class="banner">This browser is blocking storage, so changes will be lost when the page closes. Use Backup to keep them, or open the file in Chrome/Edge/Safari normally (not a private window).</div>`;
@@ -897,6 +915,8 @@ function historyRows() {
     detail: [m.frequency, m.prescribed_by && "by " + m.prescribed_by].filter(Boolean).join(" · "), status: isActiveMed(m) ? "Active" : "Resolved", notes: m.notes || ""}));
   mine("vaccines", name).forEach(v => out.push({kind: "vaccines", id: v.id, member: v.member_name, date: v.date_given, type: "Vaccine", item: v.name,
     detail: [v.dose, v.next_due && "next due " + fmtDate(v.next_due)].filter(Boolean).join(" · "), status: "", notes: v.notes || ""}));
+  mine("documents", name).forEach(d => out.push({kind: "documents", id: d.id, member: d.member_name, date: d.doc_date, type: "Document", item: d.title,
+    detail: [d.kind, d.doctor, `${(d.files || []).length} page(s)`].filter(Boolean).join(" · "), status: "", notes: d.notes || ""}));
   return out.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
 }
 function filteredHistory() {
@@ -913,7 +933,7 @@ function viewHistory() {
       <button class="btn sm" data-act="summary" data-member="${esc(name || "")}" ${name ? "" : "disabled title='Pick a family member first'"}>Doctor summary</button></span></div>
     <div class="filters">
       <label class="q">Search<input data-hist="q" value="${esc(h.q)}" placeholder="vitamin, knee, metformin…"></label>
-      <label>Type<select data-hist="type"><option value="">All</option>${CATEGORIES.concat(["Visit","Medicine","Vaccine"]).map(c => `<option ${c === h.type ? "selected" : ""}>${c}</option>`).join("")}</select></label>
+      <label>Type<select data-hist="type"><option value="">All</option>${CATEGORIES.concat(["Visit","Medicine","Vaccine","Document"]).map(c => `<option ${c === h.type ? "selected" : ""}>${c}</option>`).join("")}</select></label>
       <label>Status<select data-hist="status"><option value="">All</option>${STATUSES.map(s => `<option ${s === h.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
       <label>From<input type="date" data-hist="from" value="${esc(h.from)}"></label>
       <label>To<input type="date" data-hist="to" value="${esc(h.to)}"></label>
@@ -953,7 +973,7 @@ function viewAdd() {
   let pdfBody = "";
   if (p && p.loading) pdfBody = `<p>Reading ${esc(p.fileName)}… <span id="ocrProgress" class="muted">${esc(p.progress || "")}</span></p>`;
   else if (p && p.error) pdfBody = `<div class="banner">${esc(p.error)}</div>`;
-  else if (p && !p.text.trim()) pdfBody = `<div class="banner">No text could be read from ${esc(p.fileName)}. Try a sharper, straight-on photo in good light, or type the values in with “Lab result / record”.</div>`;
+  else if (p && !p.text.trim()) pdfBody = `<div class="banner">No text could be read from ${esc(p.fileName)}. Try a sharper, straight-on photo in good light, or type the values in with “Lab result / record”.</div>${p.file ? `<button class="btn" data-act="pdf-as-doc">Save it as a document instead</button>` : ""}`;
   else if (p) {
     const nSuspect = p.rows.filter(suspectRow).length;
     pdfBody = `${p.ocr ? `<div class="banner"><b>Read from a photo/scan: check every number against the report</b>, especially decimal points
@@ -977,7 +997,8 @@ function viewAdd() {
         <td class="st">${statusChip(computeStatus(r.value, r.ref_low, r.ref_high))}</td>
         <td class="act"><button class="btn sm danger" data-act="pdf-del" data-i="${i}" title="Remove row">✕</button></td></tr>`).join("")}
       </tbody></table></div>
-      <div class="dlg-actions"><button class="btn ghost" data-act="pdf-addrow">Add row</button><button class="btn ghost" data-act="pdf-cancel">Discard</button>
+      ${p.rows.length ? "" : `<div class="banner">No lab results found. If this is a scan report, prescription or plan, save it as a document.</div>`}
+      <div class="dlg-actions"><button class="btn ghost" data-act="pdf-as-doc" style="margin-right:auto">Save as a document instead</button><button class="btn ghost" data-act="pdf-addrow">Add row</button><button class="btn ghost" data-act="pdf-cancel">Discard</button>
         <button class="btn" data-act="pdf-save" ${p.rows.length ? "" : "disabled"}>Save ${p.rows.length} result(s)</button></div>
       <details style="margin-top:10px"><summary class="muted">Show text read from the report (to spot anything missed)</summary><pre class="raw">${esc(p.text.slice(0, 30000))}</pre></details>`;
   }
@@ -993,6 +1014,9 @@ function viewAdd() {
       The first photo downloads the text reader (about 7 MB, once).</p>
       <div class="fields"><label>Report layout<select data-pdf="layout">${Object.keys(LAYOUTS).map(l => `<option ${state.pdfLayout === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label>PDF or photo<input type="file" id="pdfFile" accept="application/pdf,.pdf,image/*"></label></div></div>
+    <div class="card"><h3>Keep a document</h3><p class="muted small-text">X-ray/scan reports, prescriptions, exercise plans, discharge summaries:
+      save the pages as they are (several photos make one document). The text is read for search.</p>
+      <label class="btn">Choose photos or PDF<input type="file" data-docfiles accept="application/pdf,.pdf,image/*" multiple hidden></label></div>
   </div>
   ${pdfBody ? `<div class="card section">${pdfBody}</div>` : ""}`;
 }
@@ -1027,6 +1051,7 @@ function openForm(kind, id, preset) {
   form.onsubmit = e => {
     e.preventDefault();
     const raw = {id: rec.id};
+    if (rec.files) raw.files = rec.files;
     S.fields.forEach(f => raw[f.k] = form.elements[f.k].value);
     const row = normalize(kind, raw);
     if (kind === "members") {
@@ -1195,15 +1220,15 @@ function ghFetch(url, method = "GET", body) {
   if (body) headers["Content-Type"] = "application/json";
   return fetch(url, {method, headers, cache: "no-store", body: body ? JSON.stringify(body) : undefined});
 }
-const fileUrl = () => `${GH}/repos/${syncCfg.repo}/contents/${syncCfg.path.split("/").map(encodeURIComponent).join("/")}`;
+const fileUrl = (path = syncCfg.path) => `${GH}/repos/${syncCfg.repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
 function ghError(res) {
   const why = {401: "GitHub rejected the token (wrong or expired). Make a new one.",
                403: "The token isn't allowed to change this repo. Give it Contents: Read and write.",
                404: "Repo not found. Check the name and that the token was given access to it."}[res.status];
   return new Error(why || `GitHub error ${res.status}.`);
 }
-async function ghRead() {
-  const res = await ghFetch(fileUrl());
+async function ghRead(path) {
+  const res = await ghFetch(fileUrl(path));
   if (res.status === 404) return null;                       // no file yet (a missing repo shows up on write)
   if (!res.ok) throw ghError(res);
   const j = await res.json();
@@ -1247,8 +1272,10 @@ function syncNow() {
           if (!res.ok) throw ghError(res);
         }
         applyMerged(merged);
+        syncSalt = salt;
         break;
       }
+      await uploadPendingFiles();
       syncCfg.last = Date.now(); persistCfg(); setSync("ok");
     } catch (e) {
       setSync("error", e && e.message || String(e));
@@ -1343,9 +1370,9 @@ async function handlePdf(file) {
     }
     if (pages) text = await ocrCanvases(pages, progress);
     pdfState = {fileName: file.name, text, layout, member, rows: matchExistingNames(parseLabText(text, layout)), date: findReportDate(text) || today(),
-                ocr: !!pages, photo: pages ? pages[0].toDataURL("image/jpeg", 0.8) : null};
+                ocr: !!pages, photo: pages ? pages[0].toDataURL("image/jpeg", 0.8) : null, file};
   } catch (e) {
-    pdfState = {fileName: file.name, layout, member, error: "Could not read this file: " + (e && e.message || e)};
+    pdfState = {fileName: file.name, layout, member, error: "Could not read this file: " + (e && e.message || e), file};
   }
   render();
 }
@@ -1395,7 +1422,7 @@ async function pdfToCanvases(buf, maxPages = 6) {
   }
   return out;
 }
-async function ocrCanvases(canvases, progress) {
+async function ocrCanvases(canvases, progress, psm = "6") {
   const T = await loadOcr(), abs = f => new URL(OCR_DIR + f, location.href).href;
   let page = 0;
   progress("loading the text reader…");
@@ -1404,11 +1431,233 @@ async function ocrCanvases(canvases, progress) {
       progress(`${canvases.length > 1 ? `page ${page + 1} of ${canvases.length}, ` : ""}${Math.round(m.progress * 100)}%`); }});
   try {
     // Mode 6 reads the page as one block, so table rows stay rows (auto mode splits columns apart).
-    await worker.setParameters({tessedit_pageseg_mode: "6", preserve_interword_spaces: "1"});
+    // Documents use mode 3 (automatic), which suits text in paragraphs and columns.
+    await worker.setParameters({tessedit_pageseg_mode: psm, preserve_interword_spaces: "1"});
     const out = [];
     for (; page < canvases.length; page++) out.push((await worker.recognize(canvases[page])).data.text);
     return out.join("\n");
   } finally { await worker.terminate(); }
+}
+
+// ===================================================================
+// Documents: scan reports, prescriptions, exercise plans, discharge summaries…
+// Pages are kept in this browser (IndexedDB; too big for localStorage). With sync on, each page is
+// also stored in the private repo as an encrypted file next to the data file, so other devices get it.
+// The document row (title, date, text…) syncs like any other record.
+// ===================================================================
+const FILE_DB = "familyHealthFiles";
+let fileDbP = null;
+function fileDb() {
+  if (!fileDbP) fileDbP = new Promise((ok, fail) => {
+    const r = indexedDB.open(FILE_DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("files");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => { fileDbP = null; fail(new Error("This browser is blocking storage for files (private window?).")); };
+  });
+  return fileDbP;
+}
+async function fileOp(mode, fn) {
+  const d = await fileDb();
+  return new Promise((ok, fail) => {
+    const tx = d.transaction("files", mode), req = fn(tx.objectStore("files"));
+    tx.oncomplete = () => ok(req.result); tx.onerror = () => fail(tx.error); tx.onabort = () => fail(tx.error || new Error("Storage full?"));
+  });
+}
+const fileGet = id => fileOp("readonly", s => s.get(id));
+const filePut = (id, v) => fileOp("readwrite", s => s.put(v, id));
+const fileDel = id => fileOp("readwrite", s => s.delete(id));
+
+// ---------- encrypted page files in the repo: "FHF1" + salt(16) + iv(12) + AES-GCM ciphertext ----------
+const FILE_MAGIC = [70, 72, 70, 49];
+const filesPath = id => `${syncCfg.path.replace(/(\.enc)?\.json$/i, "")}-files/${id}.bin`;
+async function encryptBytes(bytes, pass, salt) {
+  const iv = crypto.getRandomValues(new Uint8Array(12)), key = await deriveKey(pass, salt, KDF_ITER);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, bytes)), s = unb64(salt);
+  const out = new Uint8Array(4 + 16 + 12 + ct.length);
+  out.set(FILE_MAGIC, 0); out.set(s, 4); out.set(iv, 20); out.set(ct, 32);
+  return out;
+}
+async function decryptBytes(u8, pass) {
+  if (u8.length < 33 || FILE_MAGIC.some((b, i) => u8[i] !== b)) throw new Error("Not a Family Health document file.");
+  const key = await deriveKey(pass, b64(u8.slice(4, 20)), KDF_ITER);
+  try { return new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: u8.slice(20, 32)}, key, u8.slice(32))); }
+  catch (e) { throw new Error("Wrong passphrase: it must be the same on every device."); }
+}
+let syncSalt = null;                         // salt of the synced data file; pages reuse it so the key is derived once
+async function uploadPendingFiles() {
+  for (const d of db.documents) for (const f of d.files || []) {
+    const rec = await fileGet(f.id).catch(() => null);
+    if (!rec || rec.uploaded) continue;
+    const enc = await encryptBytes(new Uint8Array(await rec.blob.arrayBuffer()), syncCfg.pass, syncSalt);
+    const res = await ghFetch(fileUrl(filesPath(f.id)), "PUT", {message: "Family Health document page", content: b64(enc)});
+    if (!res.ok && res.status !== 422) throw ghError(res);         // 422 = already there from an earlier try
+    await filePut(f.id, {blob: rec.blob, uploaded: true});
+  }
+}
+// A page's file: from this browser, else downloaded from the repo (and kept here).
+const pageUrls = new Map();
+async function pageBlob(f) {
+  const rec = await fileGet(f.id).catch(() => null);
+  if (rec) return rec.blob;
+  if (!syncReady()) return null;
+  const r = await ghRead(filesPath(f.id));
+  if (!r) return null;
+  const blob = new Blob([await decryptBytes(Uint8Array.from(r.text, c => c.charCodeAt(0)), syncCfg.pass)], {type: f.type});
+  await filePut(f.id, {blob, uploaded: true}).catch(() => {});
+  return blob;
+}
+async function pageUrl(f) {
+  if (!pageUrls.has(f.id)) pageUrls.set(f.id, pageBlob(f).then(b => b ? URL.createObjectURL(b) : null).catch(() => null));
+  const u = await pageUrls.get(f.id);
+  if (!u) pageUrls.delete(f.id);             // try again next time (e.g. was offline)
+  return u;
+}
+// Fill <img data-page> / <a data-page> placeholders once the file is available.
+function hydratePages(root = document) {
+  root.querySelectorAll("[data-page]").forEach(async el => {
+    const [docId, i] = el.dataset.page.split("|"), d = db.documents.find(x => x.id === docId), f = d && d.files[Number(i)];
+    if (!f) return;
+    const u = await pageUrl(f);
+    if (!el.isConnected) return;
+    if (!u) { el.replaceWith(Object.assign(document.createElement("span"), {className: "muted small-text", textContent: syncReady() ? "Page not available (offline?)" : "Page is on another device"})); return; }
+    if (el.tagName === "IMG") el.src = u; else el.href = u;
+  });
+}
+
+// ---------- adding a document ----------
+const MAX_PDF = 15 * 1024 * 1024;
+async function preparePage(file) {
+  if (/pdf/i.test(file.type) || /\.pdf$/i.test(file.name)) {
+    if (file.size > MAX_PDF) throw new Error(`${file.name} is over 15 MB.`);
+    return {blob: file, name: file.name, type: "application/pdf"};
+  }
+  let bmp;
+  try { bmp = await createImageBitmap(file, {imageOrientation: "from-image"}); }
+  catch (e) { throw new Error(`Can't open ${file.name}. Use JPG/PNG photos, screenshots or PDFs.`); }
+  const sc = Math.min(1, 2400 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * sc); c.height = Math.round(bmp.height * sc);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  const blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.82));
+  return {blob, name: file.name.replace(/\.[^.]+$/, "") + ".jpg", type: "image/jpeg"};
+}
+const DOC_KIND_RULES = [
+  ["Scan / X-ray report", /x-?\s?ray|\bmri\b|\bct\b|\busg\b|ultrasound|sonograph|radiolog|doppler|impression/i],
+  ["Discharge summary", /discharge/i],
+  ["Exercise / diet plan", /exercise|stretch|repetitions?|times per day|\bsets\b|\bdiet\b/i],
+  ["Lab report", /haemoglobin|hemoglobin|bio\.? ?ref|reference (range|interval)/i],
+  ["Prescription", /\brx\b|\btab\.|\bcap\.|\bsyp\b|\b(od|bd|tds|qid)\b/i],
+];
+function guessDoc(text) {
+  const lines = String(text).split(/\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(l => /[A-Za-z]{3}/.test(l));
+  const kindRule = DOC_KIND_RULES.find(([, rx]) => rx.test(text));
+  // Title: a short heading line in capitals that names the document (e.g. "X-RAY DORSAL & LUMBAR SPINE");
+  // otherwise a plain name from the type. Body sentences make poor titles.
+  const upperShare = l => { const a = l.match(/[A-Za-z]/g) || []; return a.filter(c => c === c.toUpperCase()).length / (a.length || 1); };
+  const heading = lines.find(l => l.length >= 5 && l.length <= 50 && upperShare(l) > 0.8 &&
+    /x-?\s?ray|\bmri\b|\bct\b|\busg\b|ultrasound|sonograph|doppler|discharge|prescription|exercise|report|summary|spine|chest|abdomen|knee|brain/i.test(l)) || "";
+  const fallback = {"Exercise / diet plan": "Exercise plan", "Scan / X-ray report": "Scan report", "Prescription": "Prescription",
+                    "Discharge summary": "Discharge summary", "Lab report": "Lab report"};
+  const kind = kindRule ? kindRule[0] : "Other";
+  const title = heading ? heading.toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9).]+$/g, "") : fallback[kind] || "";
+  // Doctor: "Dr." + name; initials must be single letters ("Navin S. Khade"), so "Amol Patil" is not cut to "Amol P".
+  const doc = (String(text).match(/\bDr\.?\s+[A-Z][A-Za-z]+(?:\s+[A-Z]\b\.?)*(?:\s+[A-Z][a-z]+){0,2}/) || [""])[0];
+  return {kind, title, doctor: doc.trim(), date: findReportDate(text) || ""};
+}
+const cleanText = t => String(t).split(/\n/).map(l => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+
+let docDraft = null;
+async function startDocument(files) {
+  files = [...files];
+  if (!files.length) return;
+  if (!db.members.length) { alert("Add a family member first."); return; }
+  let pages;
+  try { pages = []; for (const f of files) pages.push(await preparePage(f)); }
+  catch (e) { alert(e.message); return; }
+  if (docDraft && !docDraft.savedId) docDraft.pages.forEach(p => URL.revokeObjectURL(p.url));   // saved ones are still shown
+  pages.forEach(p => p.url = URL.createObjectURL(p.blob));
+  const draft = docDraft = {pages, member: state.filter || sortedMembers()[0].name, savedId: null};
+  openDocDialog();
+  // Read the text in the background: fills empty fields, and makes the document searchable.
+  const status = t => { const el = $("#docStatus"); if (el && docDraft === draft) el.textContent = t; };
+  try {
+    const texts = [];
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i], isPdf = pages[i].type === "application/pdf";
+      let t = isPdf ? await extractPdfText(await f.arrayBuffer()) : "";
+      if (!t.trim()) t = await ocrCanvases(isPdf ? await pdfToCanvases(await f.arrayBuffer()) : [await imageToCanvas(f)],
+        p => status(`Reading text${files.length > 1 ? ` (page ${i + 1} of ${files.length})` : ""}: ${p}`), "3");
+      texts.push(cleanText(t));
+    }
+    const text = texts.join("\n\n"), g = guessDoc(text);
+    if (draft.savedId) {                                  // saved before reading finished: add the text now
+      const row = db.documents.find(d => d.id === draft.savedId);
+      if (row && !row.notes) { row.notes = text; save(); if (state.tab === "documents" || state.tab === "history") render(); }
+      return;
+    }
+    if (docDraft !== draft || !dlg.open) return;
+    const el = form.elements, fill = (k, v) => { if (el[k] && !el[k].value && v) el[k].value = v; };
+    fill("doc_date", g.date); fill("title", g.title); fill("doctor", g.doctor); fill("notes", text);
+    if (el.kind && el.kind.value === "Other" && !draft.kindTouched) el.kind.value = g.kind;
+    status(text ? "Text read. Check the details, then save." : "No text found; fill in the details yourself.");
+  } catch (e) { status("Couldn't read the text (" + (e && e.message || e) + "). You can still save."); }
+}
+function openDocDialog() {
+  const d = docDraft;
+  showDialog(`<h2>Save a document</h2>
+    <div class="thumbs" style="margin-bottom:10px">${d.pages.map(p => p.type === "application/pdf" ? `<span class="pdfthumb">PDF</span>` : `<img src="${p.url}" alt="">`).join("")}</div>
+    <p class="muted small-text" id="docStatus">Reading text… you can fill in the details and save meanwhile.</p>
+    <div class="fields">
+      <label>Family member<select name="member_name">${sortedMembers().map(m => `<option ${m.name === d.member ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
+      <label>Date on the document *<input type="date" name="doc_date" required></label>
+      <label class="wide">Title *<input name="title" required placeholder="X-ray lumbar spine, Back exercises…"></label>
+      <label>Type<select name="kind" data-dockind>${DOC_KINDS.map(k => `<option ${k === "Other" ? "selected" : ""}>${esc(k)}</option>`).join("")}</select></label>
+      <label>Doctor / lab<input name="doctor"></label>
+      <label class="wide">Text / summary (searchable)<textarea name="notes" rows="5"></textarea></label>
+    </div>
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="close">Cancel</button><button class="btn">Save document</button></div>`, true);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const el = form.elements;
+    const row = normalize("documents", {member_name: el.member_name.value, doc_date: el.doc_date.value, title: el.title.value, kind: el.kind.value,
+      doctor: el.doctor.value, notes: el.notes.value, files: d.pages.map(p => ({id: uid() + uid(), name: p.name, type: p.type, size: p.blob.size}))});
+    try { for (let i = 0; i < row.files.length; i++) await filePut(row.files[i].id, {blob: d.pages[i].blob, uploaded: false}); }
+    catch (err) { alert("Couldn't keep the pages in this browser: " + (err && err.message || err)); return; }
+    row.files.forEach((f, i) => pageUrls.set(f.id, Promise.resolve(d.pages[i].url)));
+    db.documents.push(row); d.savedId = row.id; save(); closeDialog();
+    state.tab = "documents"; flash = `Saved “${row.title}” for ${row.member_name}.` + (syncReady() ? " The pages upload with the next sync." : ""); render();
+  };
+}
+
+// ---------- viewing ----------
+function viewDocuments() {
+  const name = scopeName();
+  const docs = mine("documents", name).slice().sort((a, b) => String(b.doc_date).localeCompare(String(a.doc_date)));
+  const thumbs = d => (d.files || []).slice(0, 3).map((f, i) => f.type === "application/pdf" ? `<span class="pdfthumb">PDF</span>`
+    : `<img data-page="${d.id}|${i}" alt="Page ${i + 1}">`).join("") + ((d.files || []).length > 3 ? `<span class="pdfthumb">+${d.files.length - 3}</span>` : "");
+  return `<div class="row"><h2>Documents${name ? " — " + esc(name) : ""}</h2>
+      <label class="btn">Add document<input type="file" data-docfiles accept="application/pdf,.pdf,image/*" multiple hidden></label></div>
+    <p class="muted small-text">Scan and X-ray reports, prescriptions, exercise plans, discharge summaries… Pick one or more photos/PDFs per document.
+      The text is read so you can find it in History search.${syncReady() ? " Pages sync, encrypted, to your other devices." : " Turn on sync to see the pages on your other devices."}</p>
+    ${docs.length ? `<div class="docgrid">${docs.map(d => `<div class="card doccard" data-act="doc-open" data-id="${d.id}" role="button" tabindex="0">
+        <div class="thumbs">${thumbs(d)}</div>
+        <b>${esc(d.title)}</b>
+        <div class="muted small-text">${fmtDate(d.doc_date)}${name ? "" : " · " + esc(d.member_name)}${d.doctor ? " · " + esc(d.doctor) : ""}</div>
+        <div>${chip(d.kind || "Other")} <span class="muted small-text">${(d.files || []).length} page(s)</span></div></div>`).join("")}</div>`
+      : `<div class="card empty">No documents yet.</div>`}`;
+}
+function openDocView(id) {
+  const d = db.documents.find(x => x.id === id);
+  if (!d) return;
+  showDialog(`<h2>${esc(d.title)}</h2>
+    <p class="muted">${fmtDate(d.doc_date)} · ${esc(d.member_name)}${d.doctor ? " · " + esc(d.doctor) : ""} · ${esc(d.kind || "Other")}</p>
+    ${(d.files || []).map((f, i) => f.type === "application/pdf"
+      ? `<p><a class="btn ghost" data-page="${d.id}|${i}" target="_blank" rel="noopener">Open ${esc(f.name || "PDF")}</a></p>`
+      : `<img class="docpage" data-page="${d.id}|${i}" alt="Page ${i + 1}">`).join("") || `<p class="muted">No pages attached.</p>`}
+    ${d.notes ? `<details><summary class="muted">Text</summary><pre class="raw">${esc(d.notes)}</pre></details>` : ""}
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-edit="documents" data-id="${d.id}">Edit details</button>
+      <button type="button" class="btn" data-act="close">Close</button></div>`, true);
+  hydratePages(form);
 }
 
 // ===================================================================
@@ -1430,6 +1679,7 @@ const ACTIONS = {
       if (!confirm(`Delete ${rec.name}${linked ? ` and their ${linked} linked record(s)` : ""}? This can't be undone unless you have a backup.`)) return;
       TABLES.filter(t => t !== "members").forEach(t => db[t] = db[t].filter(r => r.member_name !== rec.name));
     } else if (!confirm(`Delete this ${SCHEMA[kind].one}?`)) return;
+    if (kind === "documents") (rec.files || []).forEach(f => { fileDel(f.id).catch(() => {}); pageUrls.delete(f.id); });
     db[kind] = db[kind].filter(r => r.id !== id);
     save(); closeDialog(); render();
   },
@@ -1456,6 +1706,8 @@ const ACTIONS = {
   "pdf-addrow": () => { pdfState.rows.push({category: "CBC", biomarker: "", value: null, unit: "", ref_low: null, ref_high: null}); render(); },
   "pdf-del": b => { pdfState.rows.splice(Number(b.dataset.i), 1); render(); },
   "pdf-cancel": () => { pdfState = null; render(); },
+  "pdf-as-doc": () => { const f = pdfState && pdfState.file; pdfState = null; render(); if (f) startDocument([f]); },
+  "doc-open": b => openDocView(b.dataset.id),
   "pdf-save": () => {
     const p = pdfState;
     if (!isDate(p.date)) { alert("Set the report date first."); return; }
@@ -1483,6 +1735,8 @@ document.addEventListener("change", e => {
   else if (d.bind) { state[d.bind] = t.value; if (d.bind === "trendCat") state.trendTest = ""; render(); }
   else if (t.id === "importFile") { const f = t.files[0]; t.value = ""; if (f) handleImportFile(f); }
   else if (t.id === "pdfFile") { const f = t.files[0]; if (f) handlePdf(f); }
+  else if (d.docfiles !== undefined) { const fs = [...t.files]; t.value = ""; startDocument(fs); }
+  else if (d.dockind !== undefined && docDraft) docDraft.kindTouched = true;
   else if (d.pdf === "layout") {
     state.pdfLayout = t.value;
     if (pdfState && pdfState.text) { pdfState.layout = t.value; pdfState.rows = matchExistingNames(parseLabText(pdfState.text, t.value)); render(); }
