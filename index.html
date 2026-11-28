@@ -70,6 +70,7 @@ td input,td select{padding:4px 6px;min-width:70px}
 .list .grow{flex:1 1 200px;min-width:0}
 .list label.grow{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
 .list label.grow input{margin-top:4px}
+tr.suspect td{background:var(--warn-soft)}
 .banner{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:8px 12px;margin-bottom:12px;font-size:14px}
 .flash{background:var(--accent-soft);color:var(--accent);border-radius:10px;padding:8px 12px;margin-bottom:12px}
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr;gap:8px;margin-bottom:10px}
@@ -255,6 +256,16 @@ function parseLabText(text, layout = "Auto-detect") {
     }
   }
   return rows;
+}
+// A row that is probably misread (OCR drops decimal points): low above high, or the value
+// more than 3x away from its normal range. Only highlights; never changes a number.
+function suspectRow(r) {
+  const v = r.value, lo = r.ref_low, hi = r.ref_high;
+  if (v == null || !isFinite(v)) return false;
+  if (lo != null && hi != null && lo > hi) return true;
+  if (hi != null && hi > 0 && v > hi * 3) return true;
+  if (lo != null && lo > 0 && v < lo / 3) return true;
+  return false;
 }
 const MONTHS = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
 function validIso(y, m, d) {
@@ -684,7 +695,7 @@ function timelineChart(name) {
 // Views
 // ===================================================================
 const TABS = [["family","Family"],["advice","Health & Advice"],["trends","Trends"],["history","History"],
-              ["medicines","Medicines"],["vaccines","Vaccines"],["visits","Visits"],["add","Add / PDF"]];
+              ["medicines","Medicines"],["vaccines","Vaccines"],["visits","Visits"],["add","Add / Report"]];
 
 function render() {
   try { sessionStorage.setItem("fh.ui2", JSON.stringify(state)); } catch (e) {}
@@ -817,7 +828,7 @@ function viewTrends() {
   const name = scopeName();
   const numeric = mine("records", name).filter(r => r.value != null && isDate(r.test_date));
   const actions = `<span><button class="btn sm" data-act="vitals">Log vitals</button> <button class="btn sm ghost" data-add="records">Add lab result</button></span>`;
-  if (!numeric.length) return `<div class="row"><h2>Trends</h2>${actions}</div><div class="card empty">No results with numbers yet. Log vitals or add lab results (or read a lab PDF in “Add / PDF”).</div>`;
+  if (!numeric.length) return `<div class="row"><h2>Trends</h2>${actions}</div><div class="card empty">No results with numbers yet. Log vitals or add lab results (or read a lab report in “Add / Report”).</div>`;
 
   const cats = CATEGORIES.filter(c => numeric.some(r => r.category === c));
   if (!cats.includes(state.trendCat)) { state.trendCat = cats[0]; state.trendTest = ""; }
@@ -936,22 +947,27 @@ function tableView(kind) {
     </tbody></table></div>` : `<div class="card empty">No ${S.title.toLowerCase()} yet.</div>`}`;
 }
 
-// ----- Add / PDF -----
+// ----- Add / Report (PDF or photo) -----
 function viewAdd() {
   const p = pdfState;
   let pdfBody = "";
-  if (p && p.loading) pdfBody = `<p>Reading ${esc(p.fileName)}…</p>`;
+  if (p && p.loading) pdfBody = `<p>Reading ${esc(p.fileName)}… <span id="ocrProgress" class="muted">${esc(p.progress || "")}</span></p>`;
   else if (p && p.error) pdfBody = `<div class="banner">${esc(p.error)}</div>`;
-  else if (p && !p.text.trim()) pdfBody = `<div class="banner">No text found in ${esc(p.fileName)}. It is probably a scanned image; type the values in with “Lab result / record” instead.</div>`;
+  else if (p && !p.text.trim()) pdfBody = `<div class="banner">No text could be read from ${esc(p.fileName)}. Try a sharper, straight-on photo in good light, or type the values in with “Lab result / record”.</div>`;
   else if (p) {
-    pdfBody = `<p>Found <b>${p.rows.length}</b> result line(s) in ${esc(p.fileName)}. Check and fix them, then save.
+    const nSuspect = p.rows.filter(suspectRow).length;
+    pdfBody = `${p.ocr ? `<div class="banner"><b>Read from a photo/scan: check every number against the report</b>, especially decimal points
+        (e.g. 11.2 read as 1.2, or 12.0 – 15.0 read as 120 – 150).${nSuspect ? ` ${nSuspect} row(s) look wrong and are highlighted.` : ""}</div>
+      <details ${p.photo ? "open" : ""} style="margin-bottom:10px"><summary class="muted">The photo</summary>
+        <img src="${p.photo}" alt="The report photo" style="max-width:100%;max-height:70vh;border:1px solid var(--line);border-radius:8px"></details>` : ""}
+      <p>Found <b>${p.rows.length}</b> result line(s) in ${esc(p.fileName)}. Check and fix them, then save.
       Use the same test name as earlier reports so the trend chart joins them.</p>
       <datalist id="pdfBioNames">${[...new Set(db.records.map(r => r.biomarker))].sort().map(b => `<option value="${esc(b)}">`).join("")}</datalist>
       <div class="fields" style="margin-bottom:10px">
         <label>Family member<select data-pdf="member">${sortedMembers().map(m => `<option ${m.name === p.member ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
         <label>Report / collection date<input type="date" data-pdf="date" value="${esc(p.date)}"></label></div>
       <div class="tablewrap"><table><thead><tr><th>Category</th><th>Test</th><th>Value</th><th>Unit</th><th>Normal low</th><th>Normal high</th><th>Status</th><th></th></tr></thead><tbody>
-      ${p.rows.map((r, i) => `<tr data-row="${i}">
+      ${p.rows.map((r, i) => `<tr data-row="${i}" class="${suspectRow(r) ? "suspect" : ""}" ${suspectRow(r) ? 'title="This value does not fit its normal range: check it"' : ""}>
         <td><select data-cell="category">${CATEGORIES.map(c => `<option ${c === r.category ? "selected" : ""}>${c}</option>`).join("")}</select></td>
         <td><input data-cell="biomarker" list="pdfBioNames" value="${esc(r.biomarker)}"></td>
         <td><input data-cell="value" type="number" step="any" value="${r.value == null ? "" : r.value}"></td>
@@ -963,7 +979,7 @@ function viewAdd() {
       </tbody></table></div>
       <div class="dlg-actions"><button class="btn ghost" data-act="pdf-addrow">Add row</button><button class="btn ghost" data-act="pdf-cancel">Discard</button>
         <button class="btn" data-act="pdf-save" ${p.rows.length ? "" : "disabled"}>Save ${p.rows.length} result(s)</button></div>
-      <details style="margin-top:10px"><summary class="muted">Show text read from the PDF (to spot anything missed)</summary><pre class="raw">${esc(p.text.slice(0, 30000))}</pre></details>`;
+      <details style="margin-top:10px"><summary class="muted">Show text read from the report (to spot anything missed)</summary><pre class="raw">${esc(p.text.slice(0, 30000))}</pre></details>`;
   }
   return `<div class="cols2 section">
     <div class="card"><h3>Add by hand</h3><p class="muted small-text">Lab values get a status automatically from the normal range.
@@ -972,10 +988,11 @@ function viewAdd() {
         <button class="btn" data-add="records">Lab result / record</button><button class="btn" data-act="vitals">Log vitals (BP, weight, sugar)</button>
         <button class="btn ghost" data-add="visits">Doctor visit</button><button class="btn ghost" data-add="medicines">Medicine</button>
         <button class="btn ghost" data-add="vaccines">Vaccine</button><button class="btn ghost" data-add="tasks">Reminder</button></div></div>
-    <div class="card"><h3>Read a lab report PDF</h3><p class="muted small-text">The PDF is read inside this browser; nothing is uploaded.
-      Works with PDFs downloaded from the lab, not scanned photos.</p>
+    <div class="card"><h3>Read a lab report (PDF or photo)</h3><p class="muted small-text">Read inside this browser; nothing is uploaded.
+      PDFs from the lab work best. Photos and scans: lay the page flat, fill the frame, good light, no shadow.
+      The first photo downloads the text reader (about 7 MB, once).</p>
       <div class="fields"><label>Report layout<select data-pdf="layout">${Object.keys(LAYOUTS).map(l => `<option ${state.pdfLayout === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-        <label>PDF file<input type="file" id="pdfFile" accept="application/pdf,.pdf"></label></div></div>
+        <label>PDF or photo<input type="file" id="pdfFile" accept="application/pdf,.pdf,image/*"></label></div></div>
   </div>
   ${pdfBody ? `<div class="card section">${pdfBody}</div>` : ""}`;
 }
@@ -1315,12 +1332,83 @@ async function handlePdf(file) {
   pdfState = {fileName: file.name, loading: true, layout, member};
   render();
   try {
-    const text = await extractPdfText(await file.arrayBuffer());
-    pdfState = {fileName: file.name, text, layout, member, rows: matchExistingNames(parseLabText(text, layout)), date: findReportDate(text) || today()};
+    const isImage = /^image\//.test(file.type) || /\.(jpe?g|png|webp|bmp|gif|heic|heif)$/i.test(file.name);
+    const progress = t => { if (pdfState) pdfState.progress = t; const el = $("#ocrProgress"); if (el) el.textContent = t; };
+    let text, pages = null;
+    if (isImage) pages = [await imageToCanvas(file)];
+    else {
+      const buf = await file.arrayBuffer();
+      text = await extractPdfText(buf.slice(0));
+      if (!text.trim()) pages = await pdfToCanvases(buf);                                // scanned PDF
+    }
+    if (pages) text = await ocrCanvases(pages, progress);
+    pdfState = {fileName: file.name, text, layout, member, rows: matchExistingNames(parseLabText(text, layout)), date: findReportDate(text) || today(),
+                ocr: !!pages, photo: pages ? pages[0].toDataURL("image/jpeg", 0.8) : null};
   } catch (e) {
-    pdfState = {fileName: file.name, layout, member, error: "Could not read this PDF: " + (e && e.message || e)};
+    pdfState = {fileName: file.name, layout, member, error: "Could not read this file: " + (e && e.message || e)};
   }
   render();
+}
+
+// ===================================================================
+// Photo / scan reading (OCR). tesseract.js 7.0.0 (Apache-2.0) runs in this browser.
+// Its files sit next to index.html (vendor/) and load only the first time a photo is read.
+// ===================================================================
+const OCR_DIR = "vendor/tesseract-7.0.0/";
+let ocrLib = null;
+function loadOcr() {
+  if (location.protocol === "file:")
+    return Promise.reject(new Error("Reading photos needs the app opened from its web link (GitHub Pages). PDFs from the lab work here too."));
+  if (!ocrLib) ocrLib = new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = OCR_DIR + "tesseract.min.js";
+    s.onload = () => ok(window.Tesseract);
+    s.onerror = () => { ocrLib = null; s.remove(); fail(new Error("Couldn't load the photo reader. Check the internet connection and try again.")); };
+    document.head.appendChild(s);
+  });
+  return ocrLib;
+}
+// Phone photos are large: scale to ~3200 px on the long side (small screenshots are enlarged, up to 2x).
+// Tested: 3200 read a 12 MP photo slightly better than 2400, about 1.4x slower; full size was no better.
+async function imageToCanvas(file) {
+  let bmp;
+  try { bmp = await createImageBitmap(file, {imageOrientation: "from-image"}); }
+  catch (e) { throw new Error("This browser can't open that image. Use a JPG or PNG photo or screenshot."); }
+  const scale = Math.min(2, 3200 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  if (bmp.close) bmp.close();
+  return c;
+}
+async function pdfToCanvases(buf, maxPages = 6) {
+  const pdf = await globalThis.pdfjsLib.getDocument({data: new Uint8Array(buf), isEvalSupported: false, disableFontFace: true}).promise;
+  const out = [];
+  for (let n = 1; n <= Math.min(pdf.numPages, maxPages); n++) {
+    const page = await pdf.getPage(n), v1 = page.getViewport({scale: 1});
+    const vp = page.getViewport({scale: Math.min(3, 2400 / Math.max(v1.width, v1.height))});
+    const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext: g, viewport: vp}).promise;
+    out.push(c);
+  }
+  return out;
+}
+async function ocrCanvases(canvases, progress) {
+  const T = await loadOcr(), abs = f => new URL(OCR_DIR + f, location.href).href;
+  let page = 0;
+  progress("loading the text reader…");
+  const worker = await T.createWorker("eng", 1, {workerPath: abs("worker.min.js"), corePath: abs(""), langPath: abs(""),
+    logger: m => { if (m.status === "recognizing text")
+      progress(`${canvases.length > 1 ? `page ${page + 1} of ${canvases.length}, ` : ""}${Math.round(m.progress * 100)}%`); }});
+  try {
+    // Mode 6 reads the page as one block, so table rows stay rows (auto mode splits columns apart).
+    await worker.setParameters({tessedit_pageseg_mode: "6", preserve_interword_spaces: "1"});
+    const out = [];
+    for (; page < canvases.length; page++) out.push((await worker.recognize(canvases[page])).data.text);
+    return out.join("\n");
+  } finally { await worker.terminate(); }
 }
 
 // ===================================================================
@@ -1408,6 +1496,7 @@ document.addEventListener("input", e => {
     const tr = t.closest("tr"), r = pdfState.rows[Number(tr.dataset.row)];
     r[d.cell] = ["value","ref_low","ref_high"].includes(d.cell) ? num(t.value) : t.value;
     tr.querySelector(".st").innerHTML = statusChip(computeStatus(r.value, r.ref_low, r.ref_high));
+    tr.classList.toggle("suspect", suspectRow(r));
   }
 });
 

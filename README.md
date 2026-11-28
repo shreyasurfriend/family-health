@@ -1,5 +1,7 @@
 # Family Health Records
 
+*As of 28 Nov 2026: lab reports can be read from photos and scanned PDFs as well as lab PDFs.*
+
 **Open the app:** https://shreyasurfriend.github.io/family-health/ (the page holds no data; records stay on each device and in your private sync repo).
 
 A private family health app in **one file: `index.html`**. Open it in any browser (Chrome, Edge, Firefox,
@@ -46,13 +48,23 @@ How it behaves:
 | Trends | Chart of any test over time with the green normal band; whole-family comparison; blood pressure chart; every test with 2+ readings at a glance; health timeline (visits, surgeries, vaccines, lab days, medicines) |
 | History | Search and filter everything (labs, scans, surgeries, visits, medicines, vaccines); CSV export; doctor summary to print, save as PDF or download as Markdown |
 | Medicines / Vaccines / Visits | Lists with refill, next-dose and follow-up dates that feed the reminders |
-| Add / PDF | Add records by hand, log vitals (BP, pulse, weight, sugar), or read a lab report PDF into an editable table before saving |
+| Add / Report | Add records by hand, log vitals (BP, pulse, weight, sugar), or read a lab report (PDF, photo or scan) into an editable table before saving |
 
 **Status rule for lab values:** inside the normal range = Normal; up to 10% outside = Borderline; further = High/Low;
 over 2x the upper limit or under half the lower = Critical.
 
-**PDF reading** works on text PDFs downloaded from the lab, not on scanned photos. Layouts are matched by column order
+**Reading reports.** PDFs downloaded from the lab are read exactly. Layouts are matched by column order
 (Test, Result, Unit, Range or Test, Result, Range, Unit). Check the preview before saving.
+
+**Reading photos and scanned PDFs** uses text recognition (OCR) in the browser; the photo is never uploaded.
+- Needs the app opened from its web link (not the double-clicked file). The first photo downloads the reader
+  (about 7 MB, kept by the browser afterwards). A photo takes a few seconds; a scanned PDF reads up to 6 pages.
+- Take the photo flat and straight-on, page filling the frame, good light, no shadow. JPG/PNG/screenshots work;
+  iPhone HEIC photos may not open in every browser.
+- **Check every number against the photo**, which is shown above the table. OCR often drops decimal points,
+  especially in ranges ("4.0 - 5.6" read as "40 - 56"). Rows whose value doesn't fit its range, or whose low limit is
+  above the high limit, are highlighted; the app never changes a number by itself.
+- In tests with 12 MP-like photos, all test values were read correctly; most misses were decimal points in ranges.
 
 Recommendations are general screening reminders to discuss with a doctor, not medical advice.
 
@@ -69,4 +81,7 @@ Backups from the first version of this page, and files in the Streamlit app's fo
 - Data is kept in the browser's `localStorage` under `familyHealth.v2` (data from the first version is moved over automatically).
   Sync settings are under `familyHealth.sync`. For sync every row has `_t` (last change, ms) and `deleted` maps
   removed ids to when; `save()` sets these by comparing with the last snapshot.
+- Photo reading: tesseract.js 7.0.0 + tesseract.js-core 7.0.0 (Apache-2.0) and English LSTM data
+  (`4.0.0_best_int`) in `vendor/tesseract-7.0.0/`. These are **not** embedded in `index.html`; they are served next to it
+  and loaded only when a photo is read (so photos need the hosted app, not the double-clicked file).
 - The earlier Python/Streamlit version (`legacy-streamlit/`) is kept locally only, not in this repo.
