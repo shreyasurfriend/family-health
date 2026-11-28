@@ -6,6 +6,8 @@
 Live and in daily use on PC and phone, synced through the private data repo. All features below are released.
 
 ## Done
+- **28 Nov 2026: Plans on the health pages.** Documents typed *Exercise / diet plan* or *Prescription* show on the
+  Family card and Health & Advice (with one-click "Follow …" reminder). Links use the accent colour (were unreadable in dark mode).
 - **28 Nov 2026: Documents.** New Documents tab and table for scan/X-ray reports, prescriptions, exercise plans, discharge
   summaries. Pages kept in IndexedDB and, with sync, uploaded encrypted to the data repo; downloaded on other devices on first
   view. Text read (OCR) for History search and to prefill date, title, type, doctor. Lab reader offers "Save as a document
@@ -34,4 +36,6 @@ Live and in daily use on PC and phone, synced through the private data repo. All
 - Make the app installable / fully offline (web app manifest + service worker).
 - Samsung Health import (needs a real export from the phone to build against).
 - Count numeric "Clinical" tests (CRP, phosphorus) in lab alerts.
+- After saving a prescription or plan, suggest medicine rows / an exercise reminder from its text for the user to confirm.
+- Daily tick-off for exercise plans.
 - Add pages to an existing document; show documents on the health timeline.

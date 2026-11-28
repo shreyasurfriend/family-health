@@ -70,6 +70,7 @@ td input,td select{padding:4px 6px;min-width:70px}
 .list .grow{flex:1 1 200px;min-width:0}
 .list label.grow{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
 .list label.grow input{margin-top:4px}
+a{color:var(--accent)}
 tr.suspect td{background:var(--warn-soft)}
 .docgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
 .doccard{cursor:pointer;display:flex;flex-direction:column;gap:6px}
@@ -745,8 +746,16 @@ function viewWelcome() {
 }
 const pickMemberNote = what => `<div class="card empty">Pick a family member at the top (“Showing”) to see ${what}.</div>`;
 
+// Documents that tell the person what to do: exercise/diet plans and prescriptions, newest first.
+const PLAN_KINDS = ["Exercise / diet plan", "Prescription"];
+const planDocs = name => mine("documents", name).filter(d => PLAN_KINDS.includes(d.kind))
+  .sort((a, b) => String(b.doc_date).localeCompare(String(a.doc_date))).slice(0, 5);
+const planLink = d => `<a href="#" data-act="doc-open" data-id="${d.id}">${esc(d.title)}</a>
+  <span class="muted small-text">· ${d.kind === "Prescription" ? "prescription" : "plan"} · ${fmtDate(d.doc_date)}${d.doctor ? " · " + esc(d.doctor) : ""}</span>`;
+
 // ----- Family -----
 function memberCard(m) {
+  const plans = planDocs(m.name);
   const meds = mine("medicines", m.name).filter(isActiveMed);
   const lastVisit = mine("visits", m.name).sort((a, b) => b.visit_date.localeCompare(a.visit_date))[0];
   const alerts = labAlerts(mine("records", m.name));
@@ -762,6 +771,7 @@ function memberCard(m) {
     <dl class="facts">
       <dt>Medicines</dt><dd>${meds.length ? meds.map(x => esc(x.name + (x.dosage ? " " + x.dosage : ""))).join(", ") : '<span class="muted">none</span>'}</dd>
       <dt>Last visit</dt><dd>${lastVisit ? esc(fmtDate(lastVisit.visit_date) + (lastVisit.reason ? " – " + lastVisit.reason : "")) : '<span class="muted">none</span>'}</dd>
+      ${plans.length ? `<dt>Plans</dt><dd>${plans.map(planLink).join("<br>")}</dd>` : ""}
       ${m.doctor ? `<dt>Doctor</dt><dd>${esc(m.doctor)}</dd>` : ""}
       ${m.emergency ? `<dt>Emergency</dt><dd>${esc(m.emergency)}</dd>` : ""}
       ${m.insurance ? `<dt>Insurance</dt><dd>${esc(m.insurance)}</dd>` : ""}
@@ -788,7 +798,7 @@ function viewFamily() {
 function adviceFor(m) {
   const recs = mine("records", m.name), age = ageYears(m.dob), tasks = mine("tasks", m.name);
   const taskTexts = new Set(tasks.map(t => lower(t.task)));
-  const meds = mine("medicines", m.name).filter(isActiveMed);
+  const meds = mine("medicines", m.name).filter(isActiveMed), plans = planDocs(m.name);
   const active = recs.filter(r => !LAB_CATS.includes(r.category) && r.status === "Active");
   const alerts = labAlerts(recs);
   const pending = tasks.filter(t => t.status !== "Completed")
@@ -805,6 +815,9 @@ function adviceFor(m) {
         <dl class="facts">
           <dt>Medicines</dt><dd>${meds.length ? meds.map(x => esc([x.name, x.dosage, x.frequency].filter(Boolean).join(" · "))).join("<br>") : '<span class="muted">none</span>'}</dd>
           <dt>Active</dt><dd>${active.length ? active.map(r => esc(`${r.biomarker} (${r.category}, since ${fmtDate(r.test_date)})`)).join("<br>") : '<span class="muted">none recorded</span>'}</dd>
+          <dt>Plans &amp; prescriptions</dt><dd>${plans.length ? plans.map(d => `<div class="item">${"<span class=\"grow\">" + planLink(d) + "</span>"}
+            ${addTaskBtn(`Follow ${d.title}${d.doctor ? " from " + d.doctor : ""} (${fmtDate(d.doc_date)})`, "Recommended", d.kind)}</div>`).join("")
+            : '<span class="muted">none: save one in Documents with type “Exercise / diet plan” or “Prescription”</span>'}</dd>
           ${m.medical_notes ? `<dt>History</dt><dd>${esc(m.medical_notes)}</dd>` : ""}
         </dl></div>
       <div class="card section"><h3>Lab alerts (latest readings)</h3>

@@ -44,7 +44,7 @@ How it behaves:
 | Tab | What it does |
 |---|---|
 | Family | A card per person (age, blood group, allergies, conditions, medicines, last visit, lab alerts) and everything due in the next 30 days |
-| Health & Advice | Active conditions & medicines, alerts from the latest lab values, age/gender screening recommendations, a tick-off roadmap of tasks and reminders, and a doctor summary |
+| Health & Advice | Active conditions & medicines, current plans & prescriptions (from Documents), alerts from the latest lab values, age/gender screening recommendations, a tick-off roadmap of tasks and reminders, and a doctor summary |
 | Trends | Chart of any test over time with the green normal band; whole-family comparison; blood pressure chart; every test with 2+ readings at a glance; health timeline (visits, surgeries, vaccines, lab days, medicines) |
 | History | Search and filter everything (labs, scans, surgeries, visits, medicines, vaccines); CSV export; doctor summary to print, save as PDF or download as Markdown |
 | Medicines / Vaccines / Visits | Lists with refill, next-dose and follow-up dates that feed the reminders |
@@ -73,6 +73,10 @@ For papers that aren't lab tables (X-ray or scan reports, prescriptions, exercis
 **Documents → Add document** (or *Add / Report → Keep a document*), pick one or more photos/PDFs; several photos make one
 document. The text is read in the browser and fills in the date, title, type and doctor where it can (check them), and is saved
 so **History search** finds the document by its words. A photo tried as a lab report that has no results offers *Save as a document instead*.
+
+Documents of type **Exercise / diet plan** or **Prescription** show on the person's Family card and Health & Advice page
+(newest 5), with *Add* to put "Follow …" on the reminders roadmap. They don't create medicines or exercises by themselves:
+text read from photos isn't reliable enough to turn into doses. Add medicines in the Medicines tab.
 
 - Pages are kept in the browser's file storage (IndexedDB), photos shrunk to 2400 px (~150–700 KB each); PDFs up to 15 MB.
 - With sync on, each page is also uploaded **encrypted with the family passphrase** to the private repo, in
